@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Processa os lotes recebidos dos líderes e deteta as situações de alarme.
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -46,7 +47,7 @@ public class AlarmProcessor {
                     event -> logEvent(partition, event)));
         }
     }
-
+    // Explicação do ponto de entrada: Ponto de entrada do processador: o argumento indica o número de partições.
     public static void main(String[] args) {
         if (args.length < 1 || args.length > 2) {
             System.err.println("Uso: AlarmProcessor <N> [api]");

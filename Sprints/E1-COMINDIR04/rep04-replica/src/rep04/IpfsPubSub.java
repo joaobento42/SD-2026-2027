@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Encapsula as chamadas HTTP à API PubSub do nó IPFS/Kubo.
 
 import java.io.IOException;
 import java.net.URI;

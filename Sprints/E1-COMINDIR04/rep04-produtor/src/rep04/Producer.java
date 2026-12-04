@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Lê comandos do utilizador e publica leituras de sensores no sistema.
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -13,7 +14,7 @@ import java.util.concurrent.ThreadLocalRandom;
 
 public class Producer {
     private static final String DEFAULT_API = "http://127.0.0.1:5001/api/v0";
-
+    // Explicação do ponto de entrada: Ponto de entrada do produtor: recebe o número de partições e, opcionalmente, a API IPFS.
     public static void main(String[] args) {
         int partitions = 1;
         String api = DEFAULT_API;

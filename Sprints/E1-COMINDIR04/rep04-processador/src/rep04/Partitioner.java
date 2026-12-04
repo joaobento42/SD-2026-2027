@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Calcula a partição responsável por cada sensor.
 
 public final class Partitioner {
     private final int n;

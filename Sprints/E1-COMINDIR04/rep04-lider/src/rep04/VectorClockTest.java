@@ -1,9 +1,10 @@
 package rep04;
+// Explicação da classe: Testa as comparações básicas entre relógios vetoriais.
 
 import rep04.VectorClock.Order;
 
 public class VectorClockTest {
-
+    // Explicação do ponto de entrada: Ponto de entrada do teste do relógio vetorial.
     public static void main(String[] args) {
         int n = 3;
 

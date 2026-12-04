@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Representa uma leitura de sensor com sensor, temperatura, sequência e relógio vetorial.
 
 public class SensorRecord {
     private final long seq;

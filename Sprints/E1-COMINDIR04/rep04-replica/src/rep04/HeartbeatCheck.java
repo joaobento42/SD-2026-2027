@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Calcula métricas de deteção de falhas a partir dos registos de heartbeat.
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -78,7 +79,7 @@ public final class HeartbeatCheck {
     }
 
     private HeartbeatCheck() { }
-
+    // Explicação do ponto de entrada: Ponto de entrada da ferramenta de métricas; pode receber também o ficheiro de falhas.
     public static void main(String[] args) {
         if (args.length < 2 || args.length > 3) {
             System.err.println("Uso: HeartbeatCheck <N> <pasta> [falhas.txt]");

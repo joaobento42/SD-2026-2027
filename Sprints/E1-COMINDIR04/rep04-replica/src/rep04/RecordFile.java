@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Centraliza a leitura e escrita dos registos em ficheiros de texto.
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
