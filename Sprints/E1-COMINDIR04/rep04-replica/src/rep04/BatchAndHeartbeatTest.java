@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Executa testes locais do formato dos lotes e do comportamento do heartbeat.
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -6,7 +7,7 @@ import java.util.List;
 
 public final class BatchAndHeartbeatTest {
     private BatchAndHeartbeatTest() { }
-
+    // Explicação do ponto de entrada: Ponto de entrada do teste local; não depende do daemon IPFS.
     public static void main(String[] args) throws InterruptedException {
         SensorRecord record = new SensorRecord(1, "S01", 21.0, "1700000000000",
                 1, VectorClock.parse("1,0,0", 3));

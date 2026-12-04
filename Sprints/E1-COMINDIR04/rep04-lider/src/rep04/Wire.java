@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Define o formato das mensagens, tópicos, portas e parâmetros de comunicação.
 
 public final class Wire {
     public static final long PERIODO_HB_MS =

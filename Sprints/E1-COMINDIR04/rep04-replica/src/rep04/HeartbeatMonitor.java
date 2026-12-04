@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Regista o último heartbeat e sinaliza uma partição quando deixa de responder.
 
 import java.util.function.Consumer;
 

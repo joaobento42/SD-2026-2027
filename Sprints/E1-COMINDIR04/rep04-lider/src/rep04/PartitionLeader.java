@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Recebe leituras, persiste-as e publica lotes e heartbeats da sua partição.
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -65,7 +66,7 @@ public class PartitionLeader {
             }
         }
     }
-
+    // Explicação do ponto de entrada: Ponto de entrada do líder: recebe o índice da partição e o número total de partições.
     public static void main(String[] args) {
         if (args.length < 2 || args.length > 4) {
             System.err.println("Uso: PartitionLeader <k> <N> [endereço] [api]");

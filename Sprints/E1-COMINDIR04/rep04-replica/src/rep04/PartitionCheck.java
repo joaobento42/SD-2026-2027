@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Valida a distribuição das leituras pelas partições.
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -12,6 +13,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 public class PartitionCheck {
+    // Explicação do ponto de entrada: Ponto de entrada da ferramenta de validação das partições.
     public static void main(String[] args) {
         if (args.length != 2) {
             System.err.println("Uso: PartitionCheck <N> <pasta>");

@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Implementa um relógio vetorial para comparar relações causais entre mensagens.
 
 public class VectorClock {
 

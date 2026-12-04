@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Representa um lote de leituras e os metadados necessários para o seu processamento.
 
 import java.util.ArrayList;
 import java.util.Collections;

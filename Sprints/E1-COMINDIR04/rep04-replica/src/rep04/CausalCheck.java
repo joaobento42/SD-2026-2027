@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Analisa os ficheiros produzidos para verificar a ordem causal das mensagens.
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -34,7 +35,7 @@ public class CausalCheck {
         String id() { return "p" + partition + "#" + record.getSeq(); }
         long lamport() { return record.getLamport(); }
     }
-
+    // Explicação do ponto de entrada: Ponto de entrada da ferramenta que recebe o número de partições e a pasta de dados.
     public static void main(String[] args) {
         if (args.length != 2) {
             System.err.println("Uso: CausalCheck <N> <pasta>");

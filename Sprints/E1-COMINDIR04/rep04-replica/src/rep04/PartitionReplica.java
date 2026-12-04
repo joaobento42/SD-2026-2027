@@ -1,4 +1,5 @@
 package rep04;
+// Explicação da classe: Subscreve os tópicos, mantém o estado das partições e recupera registos em falta.
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -47,7 +48,7 @@ public class PartitionReplica {
             states.add(state);
         }
     }
-
+    // Explicação do ponto de entrada: Ponto de entrada da réplica: recebe o seu identificador e as partições que acompanha.
     public static void main(String[] args) {
         if (args.length < 2 || args.length > 3) {
             System.err.println("Uso: PartitionReplica <id> <k1,k2> [portoApi]");
