@@ -5,6 +5,8 @@ import org.java_websocket.handshake.ClientHandshake;
 import org.java_websocket.server.WebSocketServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -20,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ReplicaServiceTest {
     @TempDir
     Path temporary;
@@ -46,6 +49,7 @@ class ReplicaServiceTest {
             Path chunks = temporary.resolve("dados-replica-r1/chunks");
             assertArrayEquals(ciphertext, Files.readAllBytes(chunks.resolve(chunkId + ".bin")));
             assertEquals(header, Files.readString(chunks.resolve(chunkId + ".hdr")));
+            assertEquals("1000000", Files.readString(chunks.getParent().resolve("quota-bytes.txt")).trim());
         } finally {
             service.close();
             hub.stop();
@@ -53,6 +57,43 @@ class ReplicaServiceTest {
                 System.clearProperty("tpf.replicaBaseDir");
             else
                 System.setProperty("tpf.replicaBaseDir", previousBase);
+        }
+    }
+
+    @Test
+    void falha3EmiteAckAntesDePersistirOuRejeitarCopiaIncompleta() throws Exception {
+        int port;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            port = socket.getLocalPort();
+        }
+        byte[] ciphertext = "bytes cifrados de teste".getBytes(StandardCharsets.UTF_8);
+        String chunkId = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(ciphertext));
+        String header = "1;" + Base64.getEncoder().encodeToString(new byte[32]) + ";"
+                + Base64.getEncoder().encodeToString(new byte[12]);
+        Path chunks = Files.createDirectories(temporary.resolve("dados-replica-r1/chunks"));
+        byte[] invalido = {42};
+        Files.write(chunks.resolve(chunkId + ".bin"), invalido);
+        FakeHub hub = new FakeHub(port, chunkId, header, ciphertext);
+        hub.start();
+        String previousBase = System.getProperty("tpf.replicaBaseDir");
+        try (var propriedades = new PropriedadesFalhaTeste()) {
+            propriedades.ativar(3);
+            System.setProperty("tpf.replicaBaseDir", temporary.toString());
+            ReplicaService service = new ReplicaService(
+                    "r1", new URI("ws://127.0.0.1:" + port), 1_000_000, "token");
+            try {
+                service.start();
+                assertTrue(hub.acknowledged.await(4, TimeUnit.SECONDS));
+                assertEquals("ACK;r1;" + chunkId + ";" + chunkId, hub.ack);
+                assertArrayEquals(invalido, Files.readAllBytes(chunks.resolve(chunkId + ".bin")));
+                assertFalse(Files.exists(chunks.resolve(chunkId + ".hdr")));
+            } finally {
+                service.close();
+                hub.stop();
+            }
+        } finally {
+            if (previousBase == null) System.clearProperty("tpf.replicaBaseDir");
+            else System.setProperty("tpf.replicaBaseDir", previousBase);
         }
     }
 

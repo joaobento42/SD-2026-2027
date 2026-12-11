@@ -130,3 +130,229 @@ Os comandos `grep`, `sha256sum` e `ls` correm no Git Bash.
    - `grep -r "olá arquivo" dados-lider/selados/` → não devolve nada.
 7. **Abrir os chunks e adulteração** (critérios 6 e 7): `ChunkCryptoTest`.
 8. **Eventos** (critério 8): abrir `dados-lider/eventos-lider.txt` e mostrar as linhas `REGISTO` e `SELADO`.
+
+
+## Formato e distribuição dos manifestos
+
+### Serialização do catálogo
+
+O catálogo é serializado em UTF-8, utilizando `;` como separador de campos e LF como separador de linhas.
+
+A primeira linha contém o contador global de gerações:
+
+`GERACAO;<contador>`
+
+Cada linha seguinte representa um chunk:
+
+`chunkId;lsnDe;lsnAte;tamanho;replicasCsv;estado;geracoesCsv`
+
+| Campo | Descrição |
+|---|---|
+| chunkId | SHA-256 do conteúdo cifrado, representado por 64 caracteres hexadecimais. |
+| lsnDe | Primeiro LSN do chunk. |
+| lsnAte | Último LSN do chunk. |
+| tamanho | Tamanho do conteúdo cifrado em bytes. |
+| replicasCsv | Identificadores das réplicas, separados por vírgulas. |
+| estado | SELADO ou DURAVEL. |
+| geracoesCsv | Gerações das associações, separadas por vírgulas. |
+
+Os chunks são ordenados pelo seu identificador. As réplicas são igualmente ordenadas pelo identificador, mantendo as respetivas gerações na mesma ordem.
+
+Quando um chunk não possui réplicas associadas, os campos replicasCsv e geracoesCsv ficam vazios.
+
+O contador global preserva a geração máxima já atribuída, incluindo gerações de associações entretanto removidas.
+
+Na reconstrução através de deManifesto(), são validados os campos, os identificadores, os intervalos LSN, as gerações e os duplicados. O catálogo é substituído atomicamente apenas depois de validar o conteúdo completo. As gerações existentes não são reutilizadas.
+
+### Cifragem e versionamento
+
+Antes da cifragem, é construído um envelope composto por:
+
+- Identificador TPF-MANIFESTO-1 seguido de LF.
+- Versão representada por um long de oito bytes em big-endian.
+- Catálogo serializado em UTF-8.
+
+O envelope é cifrado através de ChunkCrypto, utilizando HKDF e AES-256-GCM. O SHA-256 do ciphertext identifica o manifesto.
+
+Na recuperação, o hash é verificado antes da decifragem. A versão autenticada no conteúdo cifrado tem de corresponder à versão exterior.
+
+A versão é persistida atomicamente em manifesto-versao.txt antes da publicação, garantindo que não é reutilizada após um reinício.
+
+### Distribuição e concorrência
+
+O líder distribui o manifesto às réplicas VIVAS com sessão autenticada ativa através da mensagem:
+
+`MANIFESTO;versao;chunkId;versaoChave;salt;nonce;dados`
+
+Os campos binários são codificados em Base64.
+
+Um lock exclusivo serializa as publicações, impedindo que duas versões sejam encaminhadas fora de ordem. A cifragem e o encaminhamento decorrem sem manter o monitor global do líder.
+
+A revisão distribuída só é atualizada quando todos os destinatários selecionados foram encaminhados com sucesso.
+
+Se ocorrer uma falha parcial, distribuicaoIncompleta permanece ativa e revisaoDistribuida mantém o valor anterior. A versão atribuída permanece consumida.
+
+Na tentativa seguinte, o líder captura novamente o catálogo atual e atribui uma versão superior.
+
+Uma publicação bem-sucedida confirma o encaminhamento, mas não garante a persistência física do manifesto em todas as réplicas. A versão anunciada nos heartbeats permite acompanhar esse estado.
+
+## Recuperação parcial
+
+### Seleção dos chunks e das réplicas
+
+A recuperação parcial utiliza `ChunkCatalog.chunksEntre(de, ate)` para identificar os chunks que intersectam o intervalo LSN solicitado.
+
+A recuperação consulta exclusivamente as réplicas VIVAS ou SUSPEITAS com sessão autenticada ativa. Não lê os ficheiros locais de `selados/` nem `registos.log`, não cria reservas, não envia STORE e não altera as associações no catálogo.
+
+As réplicas são ordenadas por RTT crescente, dando prioridade às que apresentam menor tempo de resposta.
+
+### Medição do RTT através de PING/PONG
+
+O RTT é medido através de mensagens PING/PONG do protocolo WebSocket, com a mesma periodicidade dos heartbeats, sem alterar o formato textual das mensagens HB.
+
+Cada PING possui um identificador de oito bytes e está associado à sessão autenticada da réplica. A duração é calculada através de `System.nanoTime()`.
+
+A política de validade é a seguinte:
+
+- Existe apenas um PING pendente por sessão.
+- A ausência de PONG dentro de ACK_TIMEOUT_MS invalida a medição anterior.
+- Uma medição expira após três períodos de heartbeat desde a receção do PONG.
+- Respostas atrasadas, duplicadas ou pertencentes a sessões antigas são rejeitadas.
+- Uma nova sessão não herda medições anteriores.
+- Réplicas sem RTT válido ficam no final da ordenação.
+- Em caso de empate, utiliza-se o identificador da réplica.
+
+O atributo lastHeartbeat continua a ser utilizado para a deteção de falhas, não como medida de latência.
+
+Esta política corresponde à interpretação adotada pelo grupo para a métrica de tempo de resposta indicada na ficha E2-04.
+
+### Integridade e concorrência
+
+O líder solicita os chunks através de FETCH e correlaciona cada resposta DATA com o pedido pendente, a identidade autenticada, a sessão, o chunkId e o prazo de expiração.
+
+O SHA-256 do ciphertext é verificado antes da decifragem e autenticação AES-GCM.
+
+Se o hash ou a autenticação falharem, é registado:
+
+`INTEGRIDADE;<chunkId>;<replica>`
+
+O líder tenta então outra fonte, sem remover automaticamente a associação do catálogo.
+
+Um timeout de comunicação não constitui uma falha de integridade.
+
+As operações criptográficas e as esperas de rede decorrem fora dos monitores. Após a validação, a sessão e a geração da associação são novamente verificadas antes da conclusão atómica do pedido.
+
+Os registos recuperados são filtrados pelo intervalo solicitado e ordenados por LSN.
+
+Os intervalos indisponíveis são registados através de:
+
+`ERRO;LSN_EM_FALTA;<de>;<ate>`
+
+Uma interrupção cancela o pedido pertencente à operação, preservando o estado de interrupção.
+
+### Contrato da API
+
+Existem duas formas de realizar uma recuperação parcial:
+
+**recuperar(de, ate)**
+
+API estrita que devolve uma lista ordenada de registos apenas quando todos os LSN solicitados estão disponíveis.
+
+Caso existam lacunas, lança `RecuperacaoIncompletaException`, uma subclasse de `IOException`.
+
+Através do método `resultado()` da exceção, o chamador pode consultar os registos recuperados, os intervalos em falta, as réplicas utilizadas, as falhas de integridade e o indicador `completo()`.
+
+**recuperarDetalhado(de, ate)**
+
+API que devolve um resultado detalhado, mesmo quando a recuperação está incompleta.
+
+Permite ao chamador apresentar os registos disponíveis e identificar explicitamente os LSN que não foi possível recuperar.
+
+Esta distinção impede que uma lista parcial seja interpretada incorretamente como uma recuperação integral bem-sucedida.
+
+Ambas as operações são exclusivamente de leitura e não substituem o catálogo nem o histórico de registos do líder.
+
+### ArquivoCheck: ocupação e reparações
+
+Cada réplica persiste a quota efetiva de arranque em `quota-bytes.txt`, em bytes decimais, usando o helper `AtomicFiles` (que tenta `ATOMIC_MOVE` e usa o fallback definido pelo projeto quando não suportado). Isto permite ao analisador calcular a ocupação sem depender de valores presumidos.
+
+Na secção de ocupação, a métrica operacional reproduz `ReplicaService.used()`: soma apenas ficheiros `.bin` diretos de `chunks/` cujo nome é um chunkId, cujo hash corresponde ao nome e cujo `.hdr` está presente. A medição física soma todos os `.bin` encontrados sob `chunks/`, incluindo cópias corrompidas, desconhecidas e sem cabeçalho. Os bytes `.hdr` e os restantes ficheiros da pasta são apresentados separadamente. A percentagem não é limitada a 100%; o desvio-padrão é populacional e usa apenas percentagens calculáveis. Quotas ou leituras indisponíveis são indicadas como parciais, sem valores substitutos.
+
+Para tornar a análise temporal reproduzível, o líder regista `REPLICA_MORTA;<replica>;<chunkIds>` no instante da transição para `MORTA`, capturando as associações do catálogo naquele momento. Cada ciclo de reparação regista `REPARACAO_INICIO;<pedidoId>;<chunkId>`, um `REPARACAO_STORE;<pedidoId>;<chunkId>;<origem>;<destino>` por destino, um `REPARACAO_ACK;<pedidoId>;<chunkId>;<destino>` por confirmação e `REPARACAO_FIM;<pedidoId>;<chunkId>;<resultado>`. Os eventos `ACK` e `REPARACAO` existentes mantêm o formato anterior. O pedido identifica o ciclo, que pode conter vários STORE/ACK.
+
+Com `falhas.txt` no formato `<replica>;<instante ISO-8601>`, o ArquivoCheck calcula o atraso entre a falha e a deteção `MORTA`, o atraso até ao primeiro ciclo de reparação, a duração até ao último ACK correlacionado e o número de chunks distintos reparados. Snapshots ausentes, ciclos incompletos e relações ambíguas entre falhas concorrentes produzem resultados inconclusivos. O ArquivoCheck apenas lê as pastas analisadas.
+
+Na secção Zero-knowledge, o analisador obtém sequências consecutivas de nove code points dos campos autor, canal e texto dos registos de referência, descodificando o texto Base64. Procura os bytes UTF-8 exatos em todos os ficheiros regulares das réplicas, incluindo binários, sem os converter em texto nem os alterar. O estado do pesquisador é mantido entre blocos de leitura, pelo que correspondências nas fronteiras também são detetadas. O relatório mostra ficheiro, offset em bytes e LSN, mas não reproduz o conteúdo encontrado. É uma verificação empírica de texto em claro, não uma prova criptográfica.
+
+Na secção Integridade, `INTEGRIDADE;<chunkId>;<replica>` e `POSSE_FALHOU;<pedido>;<replica>;<chunkId>;<geracao>;<resultado>` são contados por réplica. `INCORRETA` e `TIMEOUT` são apresentados separadamente; timeout não é classificado como corrupção. Eventos POSSE repetidos com o mesmo pedido são deduplicados, enquanto falhas independentes no mesmo chunk continuam a contar como eventos separados. Linhas inválidas e ficheiros ausentes tornam a leitura inconclusiva. Zero eventos observados significa apenas que não há eventos no log fornecido, não que nenhuma falha ocorreu.
+
+## ArquivoCheck — relatório offline
+
+O ArquivoCheck analisa cópias estáveis dos ficheiros do ensaio, exclusivamente em leitura. Não inicia serviços, não altera o catálogo e não envia DELETE.
+
+### CLI
+
+A partir do módulo `tpf-lider`, depois de compilar (`mvn compile`):
+
+```powershell
+java "-Dtpf.r=3" -cp target/classes tpf.ArquivoCheck pastaLider dados-replica-r1 dados-replica-r2 dados-replica-r3
+java "-Dtpf.r=3" "-Dtpf.arquivocheck.eventos-completos=true" -cp target/classes tpf.ArquivoCheck pastaLider dados-replica-r1 dados-replica-r2 dados-replica-r3 falhas.txt
+```
+
+Sintaxe: `ArquivoCheck <pastaLider> <pastaReplica>... [falhas.txt]`. Indicar pelo menos uma pasta de réplica, com nome `dados-replica-<id>`. O ficheiro opcional de falhas chama-se `falhas.txt` e deve ser o último argumento. Cada linha contém `replicaId;instante` (instante ISO-8601, por exemplo `r1;2026-01-01T00:00:00Z`).
+
+- `-Dtpf.r=N`: fator R efetivo no final do ensaio, incluindo alterações por `/config r`. Se estiver ausente ou inválido, a secção de replicação fica inconclusiva; as restantes continuam.
+- `-Dtpf.arquivocheck.eventos-completos=true`: declarar somente quando o histórico de referência está integral e corresponde ao ponto de corte do log de referência. Por defeito é `false`.
+
+Os modos legados continuam disponíveis:
+
+```powershell
+java -cp target/classes tpf.ArquivoCheck --durabilidade logReferencia logFinal eventosReferencia --eventos-completos
+java -cp target/classes tpf.ArquivoCheck --replicacao catalogo.txt 3 dados-replica-r1 dados-replica-r2
+```
+
+A opção `--eventos-completos` no modo isolado é facultativa, com a mesma condição de completude.
+
+### Evidências por secção
+
+| Secção | Entradas |
+|---|---|
+| 1. Durabilidade | `pastaLider/registos-referencia.log`, `pastaLider/registos.log`, `pastaLider/eventos-referencia.txt` e declaração de completude |
+| 2. Replicação final | `pastaLider/catalogo.txt`, pastas das réplicas (`chunks/`) e R efetivo |
+| 3. Ocupação | `quota-bytes.txt` e ficheiros das pastas das réplicas |
+| 4. Reparações | `pastaLider/eventos-lider.txt` e `falhas.txt` opcional |
+| 5. Zero-knowledge | `pastaLider/registos-referencia.log` e ficheiros das réplicas |
+| 6. Integridade | `pastaLider/eventos-lider.txt` |
+
+Guardar os logs de referência fora da pasta do líder antes de simular perda do disco e restaurá-los com os nomes indicados antes da análise. Os dados devem representar pontos de corte conhecidos; para replicação e ocupação, usar imagens finais estáveis. Zero-knowledge procura sequências UTF-8 de nove code points dos registos de referência; não avalia novos registos ausentes dessa referência nem constitui uma prova criptográfica.
+
+### Reparações: evidência observada e resultados confirmados
+
+Sem `falhas.txt` (ou se não puder ser lido), a atribuição por falha e o tempo de deteção ficam indisponíveis. O relatório continua a mostrar cada transição MORTA legível, com réplica e instante, e cada ciclo identificado por `REPARACAO_INICIO`, incluindo o identificador, chunk, início, fim, resultado observado e duração. Os eventos STORE e ACK sintaticamente identificáveis são apresentados com os dados observados, incluindo duplicados e contradições. Eventos sem início correspondente aparecem separadamente como evidência inconclusiva.
+
+A duração observada de um ciclo é `REPARACAO_FIM.instante - REPARACAO_INICIO.instante`, não o intervalo até ao último ACK. Se faltar o fim, anteceder o início ou os limites forem ambíguos, a duração é indisponível. O último ACK correlacionado é mostrado separadamente. Um ciclo pode ter duração observável e continuar inconclusivo por outras contradições.
+
+Um ciclo inválido não entra na contagem de ciclos completos confirmados nem na contagem de chunks distintos com ACK em ciclos válidos. Um ciclo parcial válido com ACK pode contar como chunk com uma cópia confirmada, mas não como ciclo completo. Com `falhas.txt`, a análise por falha mantém-se e os ACK de ciclos inválidos não são usados para confirmar chunks reparados.
+
+Uma indicação `INCONCLUSIVA` significa que não há evidência suficiente para confirmar a métrica, não que o valor seja zero. As secções são executadas independentemente. A presença de um ficheiro e o seu SHA-256 correto não substituem a autenticação AES-GCM; um TIMEOUT também não comprova corrupção.
+
+## Falhas deliberadas
+
+As falhas de ensaio são desligadas por omissão e ativadas individualmente com uma propriedade JVM `-Dtpf.falhaN=true`. Apenas uma falha pode estar ativa em cada processo; valores inválidos ou ativações simultâneas são rejeitados no arranque. Ative a propriedade no processo indicado:
+
+| Propriedade | Processo | Comportamento injetado |
+|---|---|---|
+| `tpf.falha1` | Líder | A reserva de espaço não incrementa o total reservado. |
+| `tpf.falha2` | Líder | O chunkId é calculado sobre o conteúdo em claro, em vez do ciphertext. |
+| `tpf.falha3` | Réplica | O ACK de STORE é enviado antes da validação da cópia existente ou da sua persistência. |
+| `tpf.falha4` | Líder | A decisão de reparação ignora cópias SUSPEITA e conta apenas réplicas VIVA. |
+| `tpf.falha5` | Líder | A recuperação escolhe o primeiro manifesto válido recebido, não necessariamente o de versão mais alta. |
+| `tpf.falha6` | Líder | O nonce de cifragem é fixado a zero; o salt continua aleatório. |
+
+Exemplo de opção JVM para ensaiar a Falha 2 no líder: `-Dtpf.falha2=true`. Para a Falha 3, a opção deve ser configurada na JVM da réplica. A Falha 6 demonstra a violação da política de nonce da ficha; como o salt continua aleatório, este ensaio não afirma reutilização do mesmo nonce sob a mesma chave AES.
+
+### Preparação isolada dos ensaios no Windows
+
+Na raiz `Sprints/tpf-lider-sprint3`, `scripts/New-E204Trial.ps1 -Name <nome>` cria uma pasta fora do repositório, com diretórios separados para o líder, a recuperação, as réplicas, as evidências e os resultados. A pasta já existente é sempre recusada.
+
+Depois de preparar e executar o cenário dentro dessa área isolada, `scripts/Prepare-E204Recovery.ps1 -TrialRoot <pasta-do-ensaio>` copia de `lider/dados-lider` para `recuperacao/dados-lider` apenas `master.key` e `replicas.txt`. A cópia é validada por SHA-256; a pasta de origem não é apagada nem alterada. O primeiro processo do líder usa `lider` como diretório de trabalho e o processo de recuperação usa `recuperacao`; as réplicas usam a pasta `replicas` como `tpf.replicaBaseDir`. Estes scripts apenas preparam pastas e ficheiros, não iniciam processos nem produzem medições.

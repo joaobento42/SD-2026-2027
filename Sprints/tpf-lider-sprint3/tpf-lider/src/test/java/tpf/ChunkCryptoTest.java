@@ -1,17 +1,22 @@
 package tpf;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import javax.crypto.AEADBadTagException;
 import java.security.GeneralSecurityException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ChunkCryptoTest {
 
     private static final List<Registo> REGISTOS = List.of(
@@ -94,5 +99,34 @@ class ChunkCryptoTest {
         ChunkCrypto.Sealed s = new ChunkCrypto(chave(1)).seal(chunkComPadding());
         ChunkCrypto outraChave = new ChunkCrypto(chave(2));
         assertThrows(AEADBadTagException.class, () -> outraChave.open(s));
+    }
+
+    @Test
+    void falha2IdentificaPeloTextoEmClaroEExpõeIgualdade() throws Exception {
+        try (var propriedades = new PropriedadesFalhaTeste()) {
+            propriedades.ativar(2);
+            ChunkCrypto crypto = new ChunkCrypto(chave(7));
+            byte[] texto = chunkComPadding();
+            ChunkCrypto.Sealed primeiro = crypto.seal(texto);
+            ChunkCrypto.Sealed segundo = crypto.seal(texto);
+            assertEquals(ChunkCrypto.sha256Hex(texto), primeiro.id());
+            assertEquals(primeiro.id(), segundo.id());
+            assertFalse(Arrays.equals(primeiro.ciphertext(), segundo.ciphertext()));
+            assertThrows(GeneralSecurityException.class, () -> crypto.open(primeiro));
+        }
+    }
+
+    @Test
+    void falha6UsaNonceZeroMantendoSaltAleatorio() throws Exception {
+        try (var propriedades = new PropriedadesFalhaTeste()) {
+            propriedades.ativar(6);
+            ChunkCrypto crypto = new ChunkCrypto(chave(8));
+            ChunkCrypto.Sealed primeiro = crypto.seal(chunkComPadding());
+            ChunkCrypto.Sealed segundo = crypto.seal(chunkComPadding());
+            assertArrayEquals(new byte[12], primeiro.nonce());
+            assertArrayEquals(new byte[12], segundo.nonce());
+            assertFalse(Arrays.equals(primeiro.salt(), segundo.salt()));
+            assertArrayEquals(chunkComPadding(), crypto.open(primeiro));
+        }
     }
 }
