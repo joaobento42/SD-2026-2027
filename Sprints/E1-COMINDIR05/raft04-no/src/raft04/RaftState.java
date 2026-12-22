@@ -71,7 +71,7 @@ public final class RaftState {
     }
 
     // Sorteia o prazo de eleição configurado e guarda-o como instante monotónico.
-    private void resetDeadline() {
+    private void resetDeadline() { //define o prazo de eleição para um valor aleatório entre os limites configurados
         long min = Wire.ELEICAO_MIN_MS;
         long max = Wire.ELEICAO_MAX_MS;
         if (min <= 0 || max < min || max == Long.MAX_VALUE) {
@@ -126,7 +126,7 @@ public final class RaftState {
         knownLeader = 0;
         votes.clear();
         votes.add(self);
-        resetDeadline();
+        resetDeadline(); // Novo prazo de eleição para o próximo termo.
         return term;
     }
 

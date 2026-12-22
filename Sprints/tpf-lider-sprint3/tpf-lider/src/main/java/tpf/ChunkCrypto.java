@@ -40,14 +40,16 @@ public final class ChunkCrypto {
         byte[] salt = new byte[32];
         byte[] nonce = new byte[12];
         aleatorio.nextBytes(salt);
-        aleatorio.nextBytes(nonce);
+        if (FalhasDeliberadas.ativa(6)) java.util.Arrays.fill(nonce, (byte) 0);
+        else aleatorio.nextBytes(nonce);
 
         Cipher cifra = Cipher.getInstance("AES/GCM/NoPadding");
         cifra.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(hkdf(masterKey, salt, INFO), "AES"),
                 new GCMParameterSpec(TAG_BITS, nonce));
         cifra.updateAAD(aad(KEY_VERSION, salt, nonce));
         byte[] cifrado = cifra.doFinal(textoComPadding);
-        return new Sealed(sha256Hex(cifrado), KEY_VERSION, salt, nonce, cifrado);
+        String id = FalhasDeliberadas.ativa(2) ? sha256Hex(textoComPadding) : sha256Hex(cifrado);
+        return new Sealed(id, KEY_VERSION, salt, nonce, cifrado);
     }
 
     public byte[] open(Sealed s) throws GeneralSecurityException {
